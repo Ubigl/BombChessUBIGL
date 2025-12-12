@@ -1,0 +1,301 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <title>Bomb Chess UBIGLab</title>
+  <style>
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      user-select: none;
+    }
+    body {
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      min-height: 100vh;
+      background: #1a1a2e;
+      font-family: 'Segoe UI', sans-serif;
+      color: white;
+    }
+    #game {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+    }
+    #status {
+      margin-bottom: 10px;
+      font-size: 1.2em;
+      font-weight: bold;
+      text-align: center;
+    }
+    #restartBtn {
+      margin-top: 10px;
+      padding: 8px 16px;
+      font-size: 1em;
+      background: #4CAF50;
+      color: white;
+      border: none;
+      border-radius: 6px;
+      cursor: pointer;
+      display: none; /* скрыта по умолчанию */
+    }
+    #restartBtn:hover {
+      background: #45a049;
+    }
+    #board {
+      display: grid;
+      grid-template-columns: repeat(8, 60px);
+      grid-template-rows: repeat(8, 60px);
+      gap: 0;
+      border: 4px solid #4e4e77;
+      box-shadow: 0 0 20px rgba(0, 0, 0, 0.5);
+    }
+    .cell {
+      width: 60px;
+      height: 60px;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      font-size: 36px;
+      cursor: pointer;
+      position: relative;
+      transition: background 0.2s;
+    }
+    .light { background: #f0d9b5; }
+    .dark  { background: #b58863; }
+    .selected { background: #b6d7a8 !important; }
+    .valid-move::after {
+      content: "";
+      position: absolute;
+      width: 20px;
+      height: 20px;
+      background: rgba(0, 200, 0, 0.5);
+      border-radius: 50%;
+    }
+    .explosion {
+      position: absolute;
+      width: 100%;
+      height: 100%;
+      border-radius: 50%;
+      background: radial-gradient(circle, rgba(255,100,0,0.8) 0%, rgba(255,200,0,0) 70%);
+      opacity: 0;
+      pointer-events: none;
+      z-index: 10;
+    }
+  </style>
+</head>
+<body>
+  <div id="game">
+    <div id="status">Ход white</div>
+    <button id="restartBtn">Новая игра</button>
+    <div id="board"></div>
+  </div>
+
+  <script>
+    const PIECES = {
+      'pawn': { symbol: '♙', white: '♙', black: '♟', blast: 1 },
+      'rook': { symbol: '♖', white: '♖', black: '♜', blast: 2 },
+      'knight': { symbol: '♘', white: '♘', black: '♞', blast: 2 },
+      'bishop': { symbol: '♗', white: '♗', black: '♝', blast: 2 },
+      'queen': { symbol: '♕', white: '♕', black: '♛', blast: 2 },
+      'king': { symbol: '♔', white: '♔', black: '♚', blast: 1 }
+    };
+
+    let board = [];
+    let currentPlayer = 'white';
+    let selected = null;
+    let gameEnded = false;
+
+    const statusEl = document.getElementById('status');
+    const restartBtn = document.getElementById('restartBtn');
+
+    restartBtn.addEventListener('click', resetGame);
+
+    function initBoard() {
+      board = Array(8).fill().map(() => Array(8).fill(null));
+      const backRow = ['rook', 'knight', 'bishop', 'queen', 'king', 'bishop', 'knight', 'rook'];
+      for (let i = 0; i < 8; i++) {
+        board[0][i] = { type: backRow[i], color: 'black' };
+        board[1][i] = { type: 'pawn', color: 'black' };
+        board[6][i] = { type: 'pawn', color: 'white' };
+        board[7][i] = { type: backRow[i], color: 'white' };
+      }
+    }
+
+    function renderBoard() {
+      const boardEl = document.getElementById('board');
+      boardEl.innerHTML = '';
+      for (let row = 0; row < 8; row++) {
+        for (let col = 0; col < 8; col++) {
+          const cell = document.createElement('div');
+          cell.className = `cell ${(row + col) % 2 === 0 ? 'light' : 'dark'}`;
+          cell.dataset.row = row;
+          cell.dataset.col = col;
+          const piece = board[row][col];
+          if (piece) {
+            cell.textContent = PIECES[piece.type][piece.color];
+          }
+          if (!gameEnded) {
+            cell.addEventListener('click', () => handleCellClick(row, col));
+          }
+          boardEl.appendChild(cell);
+        }
+      }
+    }
+
+    function handleCellClick(row, col) {
+      const piece = board[row][col];
+      if (selected) {
+        const [sRow, sCol] = selected;
+        if (isValidMove(sRow, sCol, row, col)) {
+          movePiece(sRow, sCol, row, col);
+          clearHighlights();
+          return;
+        }
+      }
+      clearHighlights();
+      if (piece && piece.color === currentPlayer) {
+        selected = [row, col];
+        highlightCell(row, col, 'selected');
+        showValidMoves(row, col);
+      }
+    }
+
+    function isValidMove(fromRow, fromCol, toRow, toCol) {
+      if (fromRow === toRow && fromCol === toCol) return false;
+      const piece = board[fromRow][fromCol];
+      if (!piece || piece.color !== currentPlayer) return false;
+      const dx = Math.abs(toCol - fromCol);
+      const dy = Math.abs(toRow - fromRow);
+      switch (piece.type) {
+        case 'pawn':
+          const dir = piece.color === 'white' ? -1 : 1;
+          if (dx === 0 && board[toRow][toCol] === null) {
+            if (dy === 1 && toRow - fromRow === dir) return true;
+            if (dy === 2 && ((piece.color === 'white' && fromRow === 6) || (piece.color === 'black' && fromRow === 1))) return true;
+          }
+          if (dx === 1 && dy === 1 && toRow - fromRow === dir && board[toRow][toCol]?.color !== piece.color) return true;
+          return false;
+        case 'knight':
+          return (dx === 1 && dy === 2) || (dx === 2 && dy === 1);
+        case 'bishop':
+          return dx === dy;
+        case 'rook':
+          return dx === 0 || dy === 0;
+        case 'queen':
+          return dx === dy || dx === 0 || dy === 0;
+        case 'king':
+          return dx <= 1 && dy <= 1;
+        default:
+          return false;
+      }
+    }
+
+    function movePiece(fromRow, fromCol, toRow, toCol) {
+      const piece = board[fromRow][fromCol];
+      board[toRow][toCol] = piece;
+      board[fromRow][fromCol] = null;
+
+      const blastRadius = PIECES[piece.type].blast;
+      explode(toRow, toCol, blastRadius);
+
+      currentPlayer = currentPlayer === 'white' ? 'black' : 'white';
+      selected = null;
+      statusEl.textContent = `Ход ${currentPlayer === 'white' ? 'белых' : 'чёрных'}`;
+
+      checkWin();
+      renderBoard();
+    }
+
+    function explode(centerRow, centerCol, radius) {
+      // Удаляем всё в радиусе, кроме самой фигуры (она уже на новом месте).seo ubigl.club
+      for (let r = 0; r < 8; r++) {
+        for (let c = 0; c < 8; c++) {
+          if (Math.abs(r - centerRow) <= radius && Math.abs(c - centerCol) <= radius) {
+            if (!(r === centerRow && c === centerCol)) {
+              board[r][c] = null;
+            }
+          }
+        }
+      }
+      showExplosion(centerRow, centerCol);
+    }
+
+    function showExplosion(row, col) {
+      const cell = document.querySelector(`.cell[data-row="${row}"][data-col="${col}"]`);
+      if (!cell) return;
+      const explosion = document.createElement('div');
+      explosion.className = 'explosion';
+      cell.appendChild(explosion);
+      explosion.style.opacity = '1';
+      setTimeout(() => {
+        explosion.style.opacity = '0';
+        setTimeout(() => explosion.remove(), 300);
+      }, 300);
+    }
+
+    function highlightCell(row, col, className) {
+      const cell = document.querySelector(`.cell[data-row="${row}"][data-col="${col}"]`);
+      if (cell) cell.classList.add(className);
+    }
+
+    function clearHighlights() {
+      document.querySelectorAll('.cell').forEach(cell => {
+        cell.classList.remove('selected', 'valid-move');
+      });
+    }
+
+    function showValidMoves(row, col) {
+      for (let r = 0; r < 8; r++) {
+        for (let c = 0; c < 8; c++) {
+          if (isValidMove(row, col, r, c)) {
+            highlightCell(r, c, 'valid-move');
+          }
+        }
+      }
+    }
+
+    function checkWin() {
+      let whiteKing = false, blackKing = false;
+      for (let r = 0; r < 8; r++) {
+        for (let c = 0; c < 8; c++) {
+          const p = board[r][c];
+          if (p && p.type === 'king') {
+            if (p.color === 'white') whiteKing = true;
+            if (p.color === 'black') blackKing = true;
+          }
+        }
+      }
+      if (!whiteKing) {
+        statusEl.textContent = 'Чёрные победили! 💥';
+        endGame();
+      } else if (!blackKing) {
+        statusEl.textContent = 'Белые победили! 💥';
+        endGame();
+      }
+    }
+
+    function endGame() {
+      gameEnded = true;
+      restartBtn.style.display = 'block';
+    }
+
+    function resetGame() {
+      initBoard();
+      currentPlayer = 'white';
+      selected = null;
+      gameEnded = false;
+      statusEl.textContent = 'Ход белых';
+      restartBtn.style.display = 'none';
+      renderBoard();
+    }
+
+    // Запуск.SEO UBIGL.club
+    initBoard();
+    renderBoard();
+  </script>
+</body>
+</html>
